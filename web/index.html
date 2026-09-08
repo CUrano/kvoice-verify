@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Verificar recuento — KVoice</title>
+  <meta name="description" content="Comprueba un recuento elgamal-ristretto-v1 sin fiarte de KVoice. Todo corre en tu navegador.">
+  <style>
+    :root {
+      --ink: #0d2a47;
+      --muted: #5b6b7c;
+      --ok: #0f7b3a;
+      --fail: #b42318;
+      --line: #d7dee8;
+      --bg: #f6f8fb;
+      --card: #fff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 16px/1.5 system-ui, -apple-system, Segoe UI, sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+    }
+    main { max-width: 720px; margin: 0 auto; padding: 32px 20px 64px; }
+    h1 { font-size: 1.6rem; margin: 0 0 8px; }
+    .lead { color: var(--muted); margin: 0 0 24px; }
+    #drop {
+      border: 2px dashed var(--line);
+      border-radius: 12px;
+      padding: 36px 20px;
+      text-align: center;
+      background: var(--card);
+      cursor: pointer;
+    }
+    #drop.over { border-color: var(--ink); background: #eef3fb; }
+    #drop p { margin: 0; }
+    #file { display: none; }
+    #status {
+      margin: 20px 0 8px;
+      font-weight: 700;
+    }
+    #status[data-kind="ok"] { color: var(--ok); }
+    #status[data-kind="fail"] { color: var(--fail); }
+    #status[data-kind="busy"] { color: var(--muted); }
+    .checks { list-style: none; padding: 0; margin: 16px 0; }
+    .checks li {
+      display: flex; gap: 12px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin: 0 0 8px;
+    }
+    .checks .mark {
+      font: 700 12px/1.2 ui-monospace, monospace;
+      padding: 4px 8px;
+      border-radius: 6px;
+      height: fit-content;
+    }
+    .ok .mark { background: #e6f6ec; color: var(--ok); }
+    .fail .mark { background: #fde8e6; color: var(--fail); }
+    .checks p { margin: 4px 0 0; color: var(--muted); font-size: 0.92rem; }
+    .trust { font-size: 0.82rem !important; }
+    .counts { padding-left: 20px; }
+    .note, footer { color: var(--muted); font-size: 0.9rem; }
+    footer { margin-top: 40px; }
+    a { color: var(--ink); }
+    code { font-size: 0.88em; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Verificar un recuento KVoice</h1>
+    <p class="lead">
+      Arrastra el JSON del recuento. La comprobación corre <strong>en este navegador</strong>,
+      sin enviar el fichero a nadie. No instala nada.
+    </p>
+    <div id="drop" role="button" tabindex="0" aria-label="Elegir fichero JSON del recuento">
+      <p>Suelta aquí <code>tally-v2.json</code> o pulsa para elegirlo.</p>
+    </div>
+    <input id="file" type="file" accept="application/json,.json">
+    <p id="status" data-kind="idle"></p>
+    <div id="report"></div>
+    <footer>
+      <p>
+        Código: <a href="https://github.com/CUrano/kvoice-verify">github.com/CUrano/kvoice-verify</a>.
+        Formato del bundle: <a href="https://github.com/CUrano/kvoice-verify/blob/main/TALLY_V2_BUNDLE.md">TALLY_V2_BUNDLE.md</a>.
+        Recibos y actas PDF se siguen comprobando en
+        <a href="https://kvoice.org.es/verificar">kvoice.org.es/verificar</a>
+        y con la CLI Python.
+      </p>
+      <p>
+        SHA-256 de <code>verify.js</code>:
+        <code>baeaaa60874610ec6a62ae8e415e98527779420e1a7cd843e4b051fc2edf681a</code>.
+        Contrástalo con el fichero del repo o con una copia que no sirva KVoice.
+      </p>
+    </footer>
+  </main>
+  <script src="verify.js"></script>
+</body>
+</html>

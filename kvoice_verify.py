@@ -30,12 +30,22 @@ Lo que este programa NO puede comprobar, y conviene tener claro:
   - Que TODOS los votos emitidos esten incluidos (verificabilidad
     universal). Esto demuestra inclusion del recibo que le das, no
     completitud del recuento.
-  - Que el recuento corresponda a los votos cifrados. Eso exige el
-    recuento homomorfico con pruebas Chaum-Pedersen, que no existe aun
-    (ver CRYPTOGRAPHIC_REVIEW.md §6).
+  - Que el recuento corresponda a los votos cifrados. Eso lo cubre el
+    documento `tally-v2` (ver mas abajo), no el recibo.
 
-Es decir: demuestra **verificabilidad individual**, no universal. Quien
-diga lo contrario esta vendiendo humo.
+Es decir: un recibo demuestra **verificabilidad individual**, no
+universal. Quien diga lo contrario esta vendiendo humo.
+
+RECUENTO v2 (elgamal-ristretto-v1)
+==================================
+
+Un bundle `tally-v2` (transcript DKG + papeletas + descifrados parciales
++ recuento declarado) se verifica **sin conceder autoridad a KVoice**:
+la election_pk se recomputa de los Feldman firmados, cada papeleta
+lleva CDS 0v1 + suma, los agregados se recalculan y cada parcial
+Chaum-Pedersen se contrasta con la vk anclada. El recuento se reproduce
+con Lagrange + BSGS. Ver `tally_v2.py`.
+
 
 MANIFESTS (P0-07)
 =================
@@ -81,8 +91,10 @@ Codigos de salida: 0 todo correcto, 1 alguna comprobacion falla,
 DEPENDENCIAS
 ============
 
-Solo PyNaCl, para Ed25519. El resto es libreria estandar a proposito: un
-verificador con muchas dependencias es un verificador que nadie audita.
+PyNaCl para Ed25519 (recibos, manifests, transcript DKG). Recuento v2:
+cffi + libsodium del sistema (CR-04; ver ristretto.py). El resto es
+libreria estandar a proposito: un verificador con muchas dependencias
+es un verificador que nadie audita.
 """
 
 from __future__ import annotations
@@ -298,13 +310,17 @@ def extract_signed_receipt(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 def detect_document(doc: dict[str, Any]) -> str:
-    """Distingue recibo de manifest sin flags: el formato ya lo dice.
+    """Distingue recibo, manifest o tally-v2 sin flags: el formato ya lo dice.
 
     Pedirle al usuario que declare el tipo seria una oportunidad de
-    equivocarse; los dos formatos no comparten campos discriminantes.
+    equivocarse; los formatos no comparten campos discriminantes.
     """
     if "signed_receipt" in doc or ("payload" in doc and "signature_hex" in doc):
         return "receipt"
+    if doc.get("document_type") == "tally-v2" or (
+        "transcript" in doc and "contributions" in doc and "ballots" in doc
+    ):
+        return "tally-v2"
     if (
         "manifest_full" in doc
         or "manifest" in doc
@@ -312,9 +328,11 @@ def detect_document(doc: dict[str, Any]) -> str:
     ):
         return "manifest"
     raise VerifierError(
-        "el fichero no parece ni un recibo ni un manifest de KVoice. "
-        "Recibo: export de la app o `payload` + `signature_hex`. Manifest: "
-        "respuesta de GET /v1/votings/{id}/manifest o su `manifest_full`"
+        "el fichero no parece ni un recibo, ni un manifest, ni un recuento "
+        "tally-v2 de KVoice. Recibo: export de la app o `payload` + "
+        "`signature_hex`. Manifest: respuesta de GET /v1/votings/{id}/manifest "
+        "o su `manifest_full`. Recuento v2: bundle con transcript + ballots + "
+        "contributions"
     )
 
 
@@ -1211,7 +1229,12 @@ def check_manifest_onchain(
 
 
 def print_human(report: Report, offline: bool, kind: str = "receipt") -> None:
-    titulo = "recibos" if kind == "receipt" else "manifests"
+    titulos = {
+        "receipt": "recibos",
+        "manifest": "manifests",
+        "tally-v2": "recuento v2",
+    }
+    titulo = titulos.get(kind, kind)
     print()
     print("=" * 66)
     print(f"  Verificador independiente de {titulo} KVoice")
@@ -1237,7 +1260,15 @@ def print_human(report: Report, offline: bool, kind: str = "receipt") -> None:
     # El alcance se redacta segun lo que REALMENTE se comprobo. En offline
     # no se ha visto ni el arbol ni la cadena, y afirmar inclusion ahi seria
     # justo el tipo de exageracion que este programa existe para evitar.
-    if kind == "manifest":
+    if kind == "tally-v2":
+        print(
+            "\n  Alcance: esto demuestra que el recuento declarado se obtiene de\n"
+            "  las papeletas del bundle (CDS 0v1 + suma), combinando descifrados\n"
+            "  parciales Chaum-Pedersen contra las vk Feldman ancladas. NO demuestra\n"
+            "  que el censo fuese legitimo ni que no se excluyeran papeletas que\n"
+            "  nunca llegaron a esta urna (eso sigue siendo el recibo + Merkle)."
+        )
+    elif kind == "manifest":
         if offline:
             print(
                 "\n  Modo offline: solo se comprobaron el HASH y las FIRMAS. NO se ha\n"
@@ -1273,8 +1304,8 @@ def print_human(report: Report, offline: bool, kind: str = "receipt") -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Verifica un recibo de voto o un manifest electoral de KVoice "
-            "sin confiar en KVoice. El tipo de documento se detecta solo."
+            "Verifica un recibo de voto, un manifest electoral o un recuento "
+            "tally-v2 de KVoice sin confiar en KVoice. El tipo se detecta solo."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -1282,8 +1313,8 @@ def main(argv: list[str] | None = None) -> int:
         "documento",
         type=Path,
         help=(
-            "fichero JSON: recibo exportado por la app o respuesta de "
-            "GET /v1/votings/{id}/manifest"
+            "fichero JSON: recibo exportado por la app, respuesta de "
+            "GET /v1/votings/{id}/manifest, o bundle tally-v2"
         ),
     )
     parser.add_argument(
@@ -1332,6 +1363,10 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if proof is not None:
                     check_onchain(proof, trust, args.telos_node, report)
+        elif kind == "tally-v2":
+            from tally_v2 import verify_tally_v2
+
+            verify_tally_v2(doc, report)
         else:
             payload, signatures, wrapper_payload, declared = extract_manifest(doc)
             m_hash = check_manifest_hash(

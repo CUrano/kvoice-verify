@@ -69,9 +69,11 @@ Conviene ser exacto, porque es fácil vender esto de más:
 - **No** demuestra que el censo fuese legítimo.
 - **No** demuestra que se contaran *todos* los votos. Prueba que **tu**
   recibo está incluido, no que el conjunto esté completo.
-- **No** demuestra que el recuento corresponda a los votos cifrados. Eso
-  exige recuento homomórfico con pruebas Chaum-Pedersen, que todavía no
-  existe (ver la revisión criptográfica en el repositorio de KVoice).
+- **No** demuestra que el recuento corresponda a los votos cifrados
+  **si solo verificas un recibo.** El recuento v2 (`tally-v2`) sí
+  comprueba que los counts salen de las papeletas y de k descifrados
+  parciales; eso es otra herramienta (`web/` o `tally_v2.py`), no
+  este flujo de recibo.
 - En manifests: **no** demuestra la identidad real de organizador y
   custodios, solo que las claves comprometidas en el contenido anclado
   firmaron ese contenido exacto.
@@ -87,7 +89,13 @@ python kvoice_verify.py recibo.json
 python kvoice_verify.py manifest.json
 python kvoice_verify.py documento.json --offline # sin red (firmas y hash)
 python kvoice_verify.py documento.json --json    # para automatizar
+python kvoice_verify.py tally-v2.json            # recuento elgamal-ristretto-v1
 ```
+
+Recuento v2 en el navegador (cero instalación, el JSON no se envía):
+`https://kvoice.org.es/verificar/recuento/`. SHA-256 de `verify.js`:
+`baeaaa60874610ec6a62ae8e415e98527779420e1a7cd843e4b051fc2edf681a`.
+Actas PDF: `https://kvoice.org.es/verificar` (esa página no se sustituye).
 
 El tipo de documento se detecta solo:
 
@@ -123,10 +131,11 @@ funciona siempre sin red, con `--offline`.
 
 ## Diseño
 
-- **Un solo fichero** (`kvoice_verify.py`) y **una sola dependencia**
-  (PyNaCl, para Ed25519). Un verificador con veinte dependencias es un
-  verificador que nadie audita. HTTP, JSON y SHA-256 salen de la librería
-  estándar.
+- Recibos y manifests: **un solo fichero** (`kvoice_verify.py`) y
+  **PyNaCl** (Ed25519). HTTP, JSON y SHA-256 salen de la librería
+  estándar. Recuento v2: `cffi` + libsodium del sistema (`ristretto.py`).
+  Un verificador con veinte dependencias es un verificador que nadie
+  audita.
 - **Sin estado, sin configuración oculta.** Todo lo que determina el
   resultado está en el fichero de claves o en la línea de comandos.
 - **Pensado para extraerse a su propio repositorio.** No importa nada de

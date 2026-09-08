@@ -3,3 +3,6 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+web/node_modules/
+web/dist/
+web/.tmp/

@@ -1,0 +1,17 @@
+{
+  "name": "kvoice-verify-web",
+  "private": true,
+  "type": "module",
+  "description": "Verificador estático del recuento v2. Cero instalación: abre dist/index.html.",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --format=iife --outfile=dist/verify.js --keep-names && node scripts/copy-html.mjs",
+    "test": "esbuild src/tally.test.ts --bundle --platform=node --format=esm --outfile=.tmp/tally.test.mjs --packages=external && node .tmp/tally.test.mjs"
+  },
+  "dependencies": {
+    "@noble/curves": "^2.3.0",
+    "@noble/hashes": "^2.3.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
