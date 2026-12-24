@@ -1301,6 +1301,168 @@ def print_human(report: Report, offline: bool, kind: str = "receipt") -> None:
     print()
 
 
+def _apply_telos_closure(
+    doc: dict[str, Any], trust: dict[str, Any], node_url: str, report: Report
+) -> None:
+    """Sustituye raíces y umbral por lo que dice un nodo, no el JSON."""
+    from closure import ClosureError, authority_from_account
+
+    closure = doc.get("closure")
+    if not isinstance(closure, dict):
+        return
+    telos = trust.get("telos", {})
+    contract = telos.get("anchor_contract")
+    node = node_url.rstrip("/")
+    try:
+        info = http_post_json(f"{node}/v1/chain/get_info", {})
+        chain_id = str(info.get("chain_id", "")).lower()
+        expected = str(telos.get("chain_id", "")).lower()
+        if expected and chain_id != expected:
+            report.add(
+                "anclaje",
+                False,
+                f"el nodo no es la cadena esperada ({chain_id[:16]}…)",
+            )
+            closure["anchor_authority"] = {"threshold": 1, "key_weights": [1]}
+            return
+        account = http_post_json(
+            f"{node}/v1/chain/get_account", {"account_name": contract}
+        )
+        threshold, weights = authority_from_account(account)
+        closure["anchor_authority"] = {
+            "threshold": threshold,
+            "key_weights": weights,
+        }
+        for label, batch_key, root_key in (
+            ("votos", "vote_batch_index", "anchored_vote_root_hex"),
+            ("emisiones", "issuance_batch_index", "anchored_issuance_root_hex"),
+        ):
+            batch = closure.get(batch_key)
+            if batch is None:
+                report.add(
+                    "anclaje",
+                    False,
+                    f"el paquete no dice el lote de {label} en Telos",
+                )
+                continue
+            rows = http_post_json(
+                f"{node}/v1/chain/get_table_rows",
+                {
+                    "code": contract,
+                    "scope": contract,
+                    "table": telos.get("anchors_table", "anchors"),
+                    "index_position": 2,
+                    "key_type": "i64",
+                    "lower_bound": str(batch),
+                    "upper_bound": str(batch),
+                    "limit": 20,
+                    "json": True,
+                },
+            ).get("rows", [])
+            roots = [str(r.get("merkle_root", "")).lower() for r in rows]
+            declared = str(closure.get(root_key, "")).lower()
+            if declared not in roots:
+                report.add(
+                    "anclaje",
+                    False,
+                    f"la raíz de {label} no está en Telos para el lote {batch}",
+                    trust=f"nodo publico {node}",
+                )
+                closure[root_key] = "00" * 32
+            else:
+                closure[root_key] = declared
+        _attach_dual_accounts(doc, node, contract, report)
+    except (ClosureError, VerifierError, OSError, ValueError) as exc:
+        report.add("anclaje", False, f"no se pudo leer Telos: {exc}")
+        closure["anchor_authority"] = {"threshold": 1, "key_weights": [1]}
+        seal = closure.get("seal")
+        if isinstance(seal, dict):
+            seal["account_keys"] = {}
+
+
+def _permission_keys(account: dict[str, Any], permission: str) -> list[str]:
+    for perm in account.get("permissions") or []:
+        if not isinstance(perm, dict) or perm.get("perm_name") != permission:
+            continue
+        auth = perm.get("required_auth") or {}
+        return [
+            str(item.get("key"))
+            for item in auth.get("keys") or []
+            if isinstance(item, dict) and item.get("key")
+        ]
+    return []
+
+
+def _attach_dual_accounts(
+    doc: dict[str, Any], node: str, contract: str, report: Report
+) -> None:
+    """Sustituye las claves del bundle por las que publica el nodo."""
+    manifest = doc.get("manifest_payload") or {}
+    definition = manifest.get("definition") if isinstance(manifest, dict) else None
+    declared = definition.get("seal") if isinstance(definition, dict) else None
+    if not isinstance(declared, dict) or declared.get("mode") != "dual":
+        return
+    closure = doc.get("closure")
+    if not isinstance(closure, dict):
+        return
+    seal = closure.get("seal")
+    if not isinstance(seal, dict) or seal.get("status") != "sealed":
+        return
+    approver = str(declared.get("approver_account") or "")
+    try:
+        from uuid import UUID
+
+        voting_id = definition.get("voting_id") if isinstance(definition, dict) else None
+        expected = hashlib.sha256(UUID(str(voting_id)).bytes).hexdigest()
+    except (ValueError, AttributeError):
+        report.add("sello", False, "voting_id del manifiesto ilegible")
+        seal["account_keys"] = {}
+        return
+    claimed = str(seal.get("election_id_hex") or "").lower()
+    if claimed != expected:
+        report.add("sello", False, "election_id no es el hash del UUID del manifiesto")
+        seal["account_keys"] = {}
+        return
+    try:
+        kvoice = http_post_json(f"{node}/v1/chain/get_account", {"account_name": contract})
+        client = http_post_json(f"{node}/v1/chain/get_account", {"account_name": approver})
+        # Índice secundario `byelection`. upper_bound es exclusivo, así
+        # que se pide la primera fila >= y se compara. No se recorre la tabla.
+        rows = http_post_json(
+            f"{node}/v1/chain/get_table_rows",
+            {
+                "code": contract,
+                "scope": contract,
+                "table": "elections",
+                "index_position": "2",
+                "key_type": "sha256",
+                "lower_bound": expected,
+                "limit": 1,
+                "json": True,
+            },
+        ).get("rows", [])
+    except (VerifierError, OSError, ValueError) as exc:
+        report.add("sello", False, f"no se pudo leer las cuentas del doble sello: {exc}")
+        seal["account_keys"] = {}
+        return
+    registered = None
+    if rows and str(rows[0].get("election_id", "")).lower() == expected:
+        registered = str(rows[0].get("approver") or "")
+    if registered != approver:
+        report.add(
+            "sello",
+            False,
+            "Telos no tiene registrada la cuenta del manifiesto para esta elección",
+        )
+        seal["account_keys"] = {}
+        return
+    seal["account_keys"] = {
+        contract: _permission_keys(kvoice, "anchor") or _permission_keys(kvoice, "active"),
+        approver: _permission_keys(client, "active"),
+    }
+    seal["contract"] = contract
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -1366,6 +1528,8 @@ def main(argv: list[str] | None = None) -> int:
         elif kind == "tally-v2":
             from tally_v2 import verify_tally_v2
 
+            if not args.offline:
+                _apply_telos_closure(doc, trust, args.telos_node, report)
             verify_tally_v2(doc, report)
         else:
             payload, signatures, wrapper_payload, declared = extract_manifest(doc)

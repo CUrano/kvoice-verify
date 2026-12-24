@@ -17,6 +17,8 @@
  */
 
 import { sha256 } from '@noble/hashes/sha2.js';
+import { verifyClosure } from './closure';
+import { verifySeal } from './seal';
 
 import {
   SCHEME_ID,
@@ -586,7 +588,19 @@ export function verifyTallyV2(bundleRaw: unknown): Report {
       report.add('recuento', false, 'falta option_counts declarado');
       return report;
     }
-    combineAndCheck(entries, accepted, declared as Record<string, number>, parsed.length, k, report);
+    const counted = combineAndCheck(
+      entries,
+      accepted,
+      declared as Record<string, number>,
+      parsed.length,
+      k,
+      report,
+    );
+    if (!counted) return report;
+    const closure = verifyClosure(bundle, votingId);
+    if (!report.add('conjunto', closure.ok, closure.detail)) return report;
+    const seal = verifySeal(bundle);
+    report.add('sello', seal.ok, seal.detail);
     return report;
   } catch (exc) {
     if (exc instanceof TallyV2Error || exc instanceof CryptoError) {

@@ -28,6 +28,7 @@ import {
   verificationKey,
   verifyBallot,
 } from './crypto';
+import { sealClosure } from './closure';
 
 export const VOTING_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 export const Q_ID = '11111111-1111-1111-1111-111111111111';
@@ -146,7 +147,7 @@ export function makeHonestBundle(): Record<string, unknown> {
     x25519_pubkey_sha256_hex: '00'.repeat(32),
   }));
 
-  return {
+  const doc = {
     document_type: 'tally-v2',
     scheme: 'elgamal-ristretto-v1',
     manifest_payload: {
@@ -190,6 +191,16 @@ export function makeHonestBundle(): Record<string, unknown> {
     aggregate_hash_hex: bytesToHex(aggHash),
     option_counts: { [OPT_A]: 2, [OPT_B]: 1, [OPT_C]: 0 },
   };
+  const sealed = sealClosure(VOTING_ID, ballots);
+  const censusRootHex = String(sealed.census_root_hex);
+  delete sealed.census_root_hex;
+  (doc.manifest_payload as { census?: unknown }).census = {
+    root_hex: censusRootHex,
+    eligible_count: (sealed.census as unknown[]).length,
+    scheme: 'kvoice-census-leaf-v2',
+  };
+  (doc as { closure?: unknown }).closure = sealed;
+  return doc;
 }
 
 export function publicClone(bundle: Record<string, unknown>): Record<string, unknown> {
