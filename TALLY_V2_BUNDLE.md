@@ -14,10 +14,14 @@ Esquema: `elgamal-ristretto-v1`. Documento: `document_type = "tally-v2"`.
 
 Demuestra: el recuento declarado se obtiene de las papeletas del bundle
 y de k descifrados parciales cuyas pruebas Chaum-Pedersen verifican
-contra las verification keys ancladas en el manifest.
+contra las verification keys ancladas en el manifest. También demuestra
+que esas papeletas son exactamente las del árbol de votos anclado, que
+cada emisión anclada lleva una firma Ed25519 de una clave del censo
+firmado, que hay una emisión por persona y que no hay más papeletas
+activas que emisiones.
 
-No demuestra: censo limpio, identidad real de custodios, ni que no se
-excluyera un voto que nunca llegó a esta urna (eso es el recibo + Merkle).
+No demuestra: la identidad civil de quien tiene esa clave, ni que los
+custodios leyeron el censo antes de firmarlo.
 
 ## Documento raíz
 
@@ -169,6 +173,60 @@ LP(voting_id) ‖ LP(question_id) ‖ LP(index uint32-LE) ‖ LP(A‖B)
 
 Hacen falta ≥ k contribuciones válidas.
 
+## Cierre (`closure`)
+
+Obligatorio. Un bundle sin este bloque falla. No hay modo de
+compatibilidad.
+
+```json
+{
+  "census": {
+    "people": [{ "user_id": "uuid", "ed25519_pubkey_hex": "64 hex" }]
+  },
+  "issuances": [
+    {
+      "user_id": "uuid",
+      "ed25519_pubkey_hex": "64 hex",
+      "blinded_hex": "512 hex",
+      "blinded_sha256_hex": "64 hex",
+      "signature_hex": "128 hex"
+    }
+  ],
+  "anchored_vote_root_hex": "64 hex",
+  "anchored_issuance_root_hex": "64 hex",
+  "vote_leaf_count": 0,
+  "issuance_leaf_count": 0,
+  "anchor_authority": { "threshold": 2, "key_weights": [1, 1] }
+}
+```
+
+Cada papeleta trae además `signature_hex` (firma Chaum, 256 bytes).
+La huella se recomputa como el depósito:
+`SHA-256("kvoice-commitment-v1" ‖ voting_id ‖ ciphertext ‖ jti)`,
+con `jti = UUIDv5(NAMESPACE_OID, "kvoice-chaum-jti-v1:" + hex(firma ‖ ciphertext))`.
+La hoja es `SHA-256(0x00 ‖ huella)` y el árbol duplica el último nodo
+si el nivel es impar. Esa raíz tiene que ser `anchored_vote_root_hex`.
+
+La firma del votante cubre
+`kvoice-voter-blind-v1 ‖ voting_id ‖ mensaje_cegado`.
+La clave tiene que estar en el censo. La hoja de emisión es
+`SHA-256(0x00 ‖ "kvoice-issuance-leaf-v1" ‖ voting_id ‖ user_id ‖ pubkey ‖ sha256(m') ‖ firma)`.
+El árbol de emisiones se ordena por `user_id`.
+
+La raíz del censo, si el manifiesto la trae, es
+`SHA-256` de las hojas ordenadas
+`SHA-256("kvoice-census-leaf-v2" ‖ user_id ‖ pubkey)`.
+
+La API no manda `anchor_authority`: lo pone el verificador con lo que
+diga Telos (`get_account` del permiso `anchor`), igual que comprueba que
+las dos raíces están en la tabla `anchors` del contrato. Lo hacen el CLI
+en línea y la página web. En una votación normal basta el sello de
+KVoice (umbral 1); una elección necesita además la firma del aprobador.
+Con `--offline` el CLI usa el bloque del fichero, así que esa pasada no
+prueba el anclaje.
+
+Puede haber menos papeletas que emisiones. No puede haber más.
+
 ## Recuento
 
 `option_counts`: mapa `option_id → entero`. El verificador combina k
@@ -190,8 +248,9 @@ mapa no coincide byte a byte (claves y valores), falla.
 
 ## Implementaciones
 
-1. Verificador web (`web/`, `@noble/curves`, T-02a). Offline.
+1. Verificador web (`web/`, `@noble/curves`, T-02a). El recuento se
+   rehace en el navegador; el anclaje se pregunta a un nodo de Telos.
    Página: `https://kvoice.org.es/verificar/recuento/`.
-   SHA-256 de `verify.js`:
-   `baeaaa60874610ec6a62ae8e415e98527779420e1a7cd843e4b051fc2edf681a`.
+   El SHA-256 de `dist/verify.js` cambia al recompilar este árbol.
+   El hash publicado antes del cierre de la urna ya no corresponde.
 2. CLI Python CR-04: `tally_v2.py` + `ristretto.py` (`cffi`+libsodium).

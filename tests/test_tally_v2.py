@@ -25,6 +25,7 @@ from nacl.signing import SigningKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import closure as CL  # noqa: E402
 import crypto as C  # noqa: E402
 import kvoice_verify as kv  # noqa: E402
 import tally_v2 as T  # noqa: E402
@@ -180,7 +181,7 @@ def _make_honest_bundle() -> dict:
             },
         },
     }
-    return {
+    bundle = {
         "document_type": "tally-v2",
         "scheme": "elgamal-ristretto-v1",
         "manifest_payload": manifest_payload,
@@ -192,6 +193,73 @@ def _make_honest_bundle() -> dict:
         "_pk": pk.hex(),
         "_vks": {str(m): vks[m].hex() for m in range(1, N + 1)},
         "_shares": {str(m): final_shares[m].hex() for m in range(1, N + 1)},
+    }
+    _attach_closure(bundle)
+    return bundle
+
+
+def _attach_closure(bundle: dict) -> None:
+    """Añade censo, emisiones y raíces coherentes con las papeletas."""
+    import os
+    from uuid import UUID
+
+    vid = UUID(VOTING_ID)
+    census = []
+    issuances = []
+    for ballot in bundle["ballots"]:
+        sk = SigningKey.generate()
+        pubkey = bytes(sk.verify_key)
+        user_id = uuid4()
+        blinded_raw = os.urandom(256)
+        signature = sk.sign(CL.VOTER_BLIND_DOMAIN + vid.bytes + blinded_raw).signature
+        ballot["signature_hex"] = os.urandom(256).hex()
+        census.append({"user_id": str(user_id), "pubkey_hex": pubkey.hex()})
+        issuances.append(
+            {
+                "user_id": str(user_id),
+                "pubkey_hex": pubkey.hex(),
+                "blinded_hex": blinded_raw.hex(),
+                "blinded_sha256_hex": hashlib.sha256(blinded_raw).hexdigest(),
+                "signature_hex": signature.hex(),
+            }
+        )
+    issuances.sort(key=lambda row: UUID(row["user_id"]).bytes)
+    commitments = []
+    for ballot in bundle["ballots"]:
+        payload = bytes.fromhex(ballot["payload_hex"])
+        sig = int.from_bytes(bytes.fromhex(ballot["signature_hex"]), "big")
+        commitments.append(CL.commitment_of(vid, payload, sig))
+    vote_root = CL.compute_root([CL.hash_leaf(item) for item in commitments])
+    leaves = []
+    for row in issuances:
+        uid = UUID(row["user_id"])
+        pk = bytes.fromhex(row["pubkey_hex"])
+        blinded_hash = bytes.fromhex(row["blinded_sha256_hex"])
+        sig = bytes.fromhex(row["signature_hex"])
+        leaves.append(
+            CL.hash_leaf(
+                CL.ISSUANCE_PREIMAGE_DOMAIN
+                + vid.bytes
+                + uid.bytes
+                + pk
+                + blinded_hash
+                + sig
+            )
+        )
+    iss_root = CL.compute_root(leaves)
+    entries = [(UUID(row["user_id"]), bytes.fromhex(row["pubkey_hex"])) for row in census]
+    root = CL.census_root(entries)
+    bundle["manifest_payload"]["census"] = {
+        "root_hex": root.hex(),
+        "eligible_count": len(census),
+        "scheme": "kvoice-census-leaf-v2",
+    }
+    bundle["closure"] = {
+        "census": census,
+        "issuances": issuances,
+        "anchored_vote_root_hex": vote_root.hex(),
+        "anchored_issuance_root_hex": iss_root.hex(),
+        "anchor_authority": {"threshold": 2, "key_weights": [1, 1]},
     }
 
 
@@ -370,3 +438,47 @@ def test_vectores_cliente_parcial_y_papeleta():
         )
         proof = C.QuestionProof(bit_proofs=bit_proofs, sum_proof=sum_proof)
         assert C.verify_question(pk, cts, proof, ctx)
+
+
+def test_rechaza_paquete_sin_cierre(honest):
+    bundle = _public(honest)
+    bundle.pop("closure")
+    report = kv.Report()
+    assert not T.verify_tally_v2(bundle, report)
+    assert any(c.name == "conjunto" and not c.passed for c in report.checks)
+
+
+def test_rechaza_papeleta_que_no_esta_en_la_raiz_anclada(honest):
+    """La raíz anclada no es la de las papeletas que se cuentan."""
+    bundle = _public(honest)
+    root = bytearray(bytes.fromhex(bundle["closure"]["anchored_vote_root_hex"]))
+    root[0] ^= 0x01
+    bundle["closure"]["anchored_vote_root_hex"] = bytes(root).hex()
+    report = kv.Report()
+    assert not T.verify_tally_v2(bundle, report)
+    assert any(c.name == "conjunto" and not c.passed for c in report.checks)
+
+
+def test_rechaza_sello_sin_firma_de_votante(honest):
+    bundle = _public(honest)
+    bundle["closure"]["issuances"][0]["signature_hex"] = "ab" * 64
+    report = kv.Report()
+    assert not T.verify_tally_v2(bundle, report)
+    assert any(c.name == "conjunto" and not c.passed for c in report.checks)
+
+
+def test_acepta_sello_de_una_firma_en_votacion_normal(honest):
+    """Decisión del 20/10/2026: las votaciones normales usan un sello."""
+    bundle = _public(honest)
+    bundle["closure"]["anchor_authority"] = {"threshold": 1, "key_weights": [1]}
+    report = kv.Report()
+    assert T.verify_tally_v2(bundle, report)
+    assert any(c.name == "sello" and c.passed for c in report.checks)
+
+
+def test_rechaza_mas_papeletas_que_emisiones(honest):
+    bundle = _public(honest)
+    bundle["closure"]["issuances"].pop()
+    report = kv.Report()
+    assert not T.verify_tally_v2(bundle, report)
+    assert any(c.name == "conjunto" and not c.passed for c in report.checks)

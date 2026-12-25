@@ -1,3 +1,4 @@
+import { readChain, telosPost } from './chain';
 import { isTallyV2Document, verifyTallyV2, type Report } from './tally';
 
 const drop = document.getElementById('drop') as HTMLElement;
@@ -40,7 +41,7 @@ function render(report: Report): void {
         ? `<h2>Recuento reproducido</h2><ul class="counts">${countRows}</ul>`
         : ''
     }
-    <p class="note">Esto demuestra que el recuento declarado se obtiene de las papeletas y los descifrados parciales del fichero. No demuestra que el censo fuese limpio ni que no se excluyera un voto que nunca llegó a esta urna (eso es el recibo).</p>
+    <p class="note">El recuento se rehace en este navegador con las papeletas del fichero. Para saber que no falta ni sobra ninguna se pregunta a un nodo público de Telos. No demuestra que el censo fuese limpio ni que no se excluyera un voto que nunca llegó a esta urna (eso es el recibo).</p>
   `;
 }
 
@@ -52,7 +53,7 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function verifyJson(text: string): void {
+async function verifyJson(text: string): Promise<void> {
   setStatus('Comprobando…', 'busy');
   reportEl.innerHTML = '';
   let doc: unknown;
@@ -70,7 +71,10 @@ function verifyJson(text: string): void {
     return;
   }
   try {
-    render(verifyTallyV2(doc));
+    const chain = await readChain(doc as Record<string, unknown>, telosPost);
+    const report = verifyTallyV2(doc);
+    const checks = [...report.checks, ...chain];
+    render({ checks, facts: report.facts, ok: report.ok && chain.every((c) => c.ok) });
   } catch (exc) {
     setStatus(`Error interno: ${(exc as Error).message}`, 'fail');
   }
@@ -78,7 +82,7 @@ function verifyJson(text: string): void {
 
 async function fromFile(file: File): Promise<void> {
   setStatus(`Leyendo ${file.name}…`, 'busy');
-  verifyJson(await file.text());
+  await verifyJson(await file.text());
 }
 
 drop.addEventListener('dragover', (ev) => {

@@ -149,10 +149,14 @@ def _backend_proof(leaves: list[bytes], index: int) -> list[tuple[str, bytes]]:
     return steps
 
 
-@pytest.mark.parametrize("n_hojas", [1, 2, 3, 4, 5, 7, 8, 16, 31])
+@pytest.mark.parametrize("n_hojas", [1, 2, 3, 4, 5, 7, 8, 16, 31, 64])
 def test_recompute_root_reproduce_el_arbol_del_backend(n_hojas: int):
-    """Incluye tamanos impares, donde el backend duplica el ultimo nodo:
-    es el caso que mas facilmente divergiria."""
+    """Incluye tamanos impares, donde el backend duplica el ultimo nodo.
+
+    1 es un lote antiguo de una sola hoja (la raiz es la hoja). 64 es la
+    cubeta minima del anclaje rodante nuevo: la prueba se recorre igual
+    y este verificador no necesita la semilla de relleno.
+    """
     leaves = [kv.hash_leaf(bytes([i]) * 32) for i in range(n_hojas)]
     root = _backend_root(leaves)
     for index in range(n_hojas):

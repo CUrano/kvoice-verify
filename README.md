@@ -8,6 +8,9 @@ Este repositorio se publica separado del sistema a propósito: un
 verificador que se descarga del mismo sitio que el software verificado
 pierde parte de su valor. Licencia MIT.
 
+¿Eres custodio de una votación secreta? Tu programa está en
+[`custodian/`](custodian/).
+
 ## Por qué existe
 
 KVoice firma un recibo por cada voto, agrupa los commitments en un árbol
@@ -94,7 +97,7 @@ python kvoice_verify.py tally-v2.json            # recuento elgamal-ristretto-v1
 
 Recuento v2 en el navegador (cero instalación, el JSON no se envía):
 `https://kvoice.org.es/verificar/recuento/`. SHA-256 de `verify.js`:
-`baeaaa60874610ec6a62ae8e415e98527779420e1a7cd843e4b051fc2edf681a`.
+`488e152c8724bcd6c71845cd50578c3dba838f97baec39ee04a623f12d80dfce`.
 Actas PDF: `https://kvoice.org.es/verificar` (esa página no se sustituye).
 
 El tipo de documento se detecta solo:
@@ -173,7 +176,7 @@ pip install pytest
 python -m pytest tests/ -q
 ```
 
-90 tests. Además de los casos válidos, cubren el rechazo de: payload
+Además de los casos válidos, los tests cubren el rechazo de: payload
 alterado, firma con un bit cambiado, firma de otra clave, pubkey declarada
 distinta de la anclada, `kid` desconocido, recibo sin firmar, `typ` de otro
 dominio, campo inyectado en el payload, raíz que no cuadra, hermano Merkle

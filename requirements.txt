@@ -12,6 +12,8 @@
 
 PyNaCl>=1.5.0
 cffi>=1.15.0
+ecdsa>=0.19
+base58>=2.1
 
 # Solo para ejecutar los tests:
 #   pip install pytest

@@ -546,9 +546,24 @@ def verify_tally_v2(bundle: dict[str, Any], report: Report) -> bool:
         declared = bundle.get("option_counts")
         if not isinstance(declared, dict):
             return report.add("recuento", False, "falta option_counts declarado")
-        return _combine_and_check(
+        if not _combine_and_check(
             entries, accepted, declared, len(parsed), k, report
-        )
+        ):
+            return False
+        from closure import ClosureError, verify_closure
+        from seal import SealError, verify_seal
+
+        try:
+            passed, detail = verify_closure(bundle, voting_id)
+        except ClosureError as exc:
+            return report.add("conjunto", False, str(exc))
+        if not report.add("conjunto", passed, detail):
+            return False
+        try:
+            seal_ok, seal_detail = verify_seal(bundle)
+        except SealError as exc:
+            return report.add("sello", False, str(exc))
+        return report.add("sello", seal_ok, seal_detail)
     except TallyV2Error as exc:
         return report.add("bundle", False, str(exc))
     except C.CryptoError as exc:
